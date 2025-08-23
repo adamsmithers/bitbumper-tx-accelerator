@@ -1,11 +1,11 @@
 [
   {
     "email": "adam@wanderlustcreamery.com",
-    "password": "$2b$10$ntK1c6u1IogJL.bm2FqCPOP/OemZkBpnNhp/yRiW0GiNlUUCL.XCG",
+    "password": "$2b$10$oT.MDOxWW3deTz1G0Arx8Oihb4TFEgrHuqaMCJkbJUan4zYCrBLLC",
     "verified": true,
     "verifyToken": null,
     "createdAt": 1755718997097,
     "resetToken": null,
-    "resetExpires": 1755729147890
+    "resetExpires": null
   }
 ]

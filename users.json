@@ -1,0 +1,49 @@
+[
+  {
+    "email": "test1755715415@example.com",
+    "password": "Test1234curl -i http://127.0.0.1:3000/api/health",
+    "verified": false,
+    "token": "7j2kjyoumyysd7sp8cqz29on",
+    "verifiedAt": null,
+    "resetToken": null,
+    "resetExpires": null
+  },
+  {
+    "email": "test1755716216@example.com",
+    "password": "Test1234pm2 restart bitbumper-backend --update-env",
+    "verified": false,
+    "token": "8611916c6815637393bc633358a88812",
+    "createdAt": "2025-08-20T18:56:57.037Z"
+  },
+  {
+    "email": "test1755716643@example.com",
+    "password": "Test1234pm2 restart bitbumper-backend --update-env",
+    "verified": false,
+    "token": "15b375a25ae0e527c6b00d5bed24f7bf",
+    "createdAt": "2025-08-20T19:04:03.622Z"
+  },
+  {
+    "email": "adamsmithlegacy@outlook.com",
+    "password": "Onetanner1!!",
+    "verified": false,
+    "token": "vwgdr1wtym"
+  },
+  {
+    "email": "test1755717848@example.com",
+    "password": "Test1234node /root/tx-accelerator/send_test_email.js",
+    "verified": false,
+    "token": "m99wq3habyt"
+  },
+  {
+    "email": "YOUR_REAL_EMAIL@EXAMPLE.COM",
+    "password": "Test1234TEST_TO=YOUR_REAL_EMAIL@EXAMPLE.COM node /root/tx-accelerator/send_test_email.js",
+    "verified": false,
+    "token": "9pwbxwqsib"
+  },
+  {
+    "email": "adam@wanderlustcreamery.com",
+    "password": "Test1234TEST_TO=YOUR_REAL_EMAIL@EXAMPLE.COM node /root/tx-accelerator/send_test_email.js",
+    "verified": false,
+    "token": "m9navdnimnr"
+  }
+]

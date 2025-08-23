@@ -1,0 +1,63 @@
+const fs = require('fs');
+const path = require('path');
+
+module.exports = function registerRebroadcast(app, opts) {
+  const { fetch, DATA_DIR, SESSIONS } = opts;
+
+  const REBROADCAST_PROVIDERS = String(
+    process.env.REBROADCAST_PROVIDERS || 'https://mempool.space/api/tx,https://blockstream.info/api/tx'
+  ).split(',').map(s => s.trim()).filter(Boolean);
+
+  const QUEUE_FILE = path.join(DATA_DIR, 'rebroadcast-queue.json');
+  if (!fs.existsSync(QUEUE_FILE)) fs.writeFileSync(QUEUE_FILE, '[]', 'utf8');
+
+  const readQueue = () => { try { return JSON.parse(fs.readFileSync(QUEUE_FILE, 'utf8')); } catch { return []; } };
+  const writeQueue = q => fs.writeFileSync(QUEUE_FILE, JSON.stringify(q, null, 2));
+
+  async function pushToProviders(raw) {
+    const out = [];
+    for (const url of REBROADCAST_PROVIDERS) {
+      try {
+        const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: raw, timeout: 20000 });
+        const text = await r.text();
+        out.push({ provider: url, status: r.status, body: text.slice(0,200) });
+      } catch (e) {
+        out.push({ provider: url, error: String(e).slice(0,200) });
+      }
+    }
+    return out;
+  }
+
+  function dequeue() { const q=readQueue(); const it=q.shift(); writeQueue(q); return it; }
+  function enqueue(it) { const q=readQueue(); q.push(it); writeQueue(q); }
+
+  async function workerOnce() {
+    const it = dequeue();
+    if (!it) return { processed:false };
+    const res = await pushToProviders(it.raw);
+    const ok = res.some(x => String(x.status||'').startsWith('2'));
+    if (!ok) { it.attempts=(it.attempts||0)+1; it.lastError=JSON.stringify(res).slice(0,800); enqueue(it); }
+    return { processed:true, success:ok, details:res };
+  }
+
+  setInterval(() => { workerOnce().catch(()=>{}); }, 15000);
+
+  app.post('/api/tx/rebroadcast', (req,res) => {
+    const raw = (req.body && req.body.raw) || '';
+    const sid = (req.cookies && req.cookies.sid) || '';
+    if (!sid || !SESSIONS.get(sid)) return res.status(401).json({ success:false, message:'Not authenticated' });
+    if (typeof raw !== 'string' || raw.length < 10) return res.status(400).json({ success:false, message:'raw tx hex required' });
+    enqueue({ raw, queuedAt: Date.now(), attempts: 0 });
+    return res.json({ success:true, message:'queued' });
+  });
+
+  app.get('/api/tx/queue', (req,res) => {
+    const q = readQueue();
+    return res.json({ success:true, count:q.length, items:q.slice(0,50).map(x=>({queuedAt:x.queuedAt, attempts:x.attempts||0})) });
+  });
+
+  app.post('/api/tx/worker-kick', async (req,res) => {
+    const out = await workerOnce();
+    return res.json({ success:true, out });
+  });
+};

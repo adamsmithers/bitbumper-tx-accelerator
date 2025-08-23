@@ -1,0 +1,232 @@
+const fs = require('fs');
+const path = require('path');
+const PROVIDERS = require('./providers');
+
+module.exports = function registerRebroadcast(app, opts) {
+  const { fetch, DATA_DIR, SESSIONS } = opts;
+
+  const STATUS_PROVIDERS = [
+    'https://mempool.space/api',
+    'https://blockstream.info/api',
+  ];
+
+  const QUEUE_FILE = path.join(DATA_DIR, 'rebroadcast-queue.json');
+  const LAST_FILE  = path.join(DATA_DIR, 'rebroadcast-last.json');
+  const HEALTH_FILE = path.join(DATA_DIR, 'providers-health.json');
+
+  if (!fs.existsSync(QUEUE_FILE)) fs.writeFileSync(QUEUE_FILE, '[]', 'utf8');
+
+  const readQueue  = () => { try { return JSON.parse(fs.readFileSync(QUEUE_FILE,'utf8')); } catch { return []; } };
+  const writeQueue = (q) => fs.writeFileSync(QUEUE_FILE, JSON.stringify(q, null, 2));
+  const readLast   = () => { try { return JSON.parse(fs.readFileSync(LAST_FILE,'utf8')); } catch { return null; } };
+  const writeLast  = (o) => fs.writeFileSync(LAST_FILE, JSON.stringify(o,null,2));
+  const readHealth = () => { try { return JSON.parse(fs.readFileSync(HEALTH_FILE,'utf8')); } catch { return null; } };
+  const writeHealth= (o) => fs.writeFileSync(HEALTH_FILE, JSON.stringify(o,null,2));
+
+  function findSession(req) {
+    const sid = (req.cookies && req.cookies.sid) || '';
+    return sid && SESSIONS.get(sid);
+  }
+
+  function bodyLooksHtml(s='') {
+    return /^\s*</.test(String(s));
+  }
+  function bodyLooksError(s='') {
+    const t = String(s).toLowerCase();
+    return (
+      t.includes('error') ||
+      t.includes('forbidden') ||
+      t.includes('not found') ||
+      t.includes('already in block') ||
+      t.includes('already in blockchain') ||
+      t.includes('already in utxo set') ||
+      t.includes('"code":-27') ||
+      t.includes('blacklisted') ||
+      t.includes('invalid')
+    );
+  }
+  function accepted(rec) {
+    if (!rec || typeof rec.status !== 'number') return false;
+    if (rec.status < 200 || rec.status >= 300) return false;
+    const b = String(rec.body || '');
+    if (!b) return true;                 // some APIs 2xx with empty body
+    if (bodyLooksHtml(b)) return false;  // CF / landing pages
+    if (bodyLooksError(b)) return false; // obvious negative
+    return true;
+  }
+
+  async function pushToProvider(p, raw) {
+    try {
+      if (p.method === 'postRaw') {
+        const r = await fetch(p.url, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: raw, timeout: 20000 });
+        const text = await r.text();
+        return { provider: p.url, status: r.status, body: text.slice(0, 400) };
+      } else if (p.method === 'jsonBody') {
+        const body = {}; body[p.field] = raw;
+        const r = await fetch(p.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), timeout: 20000 });
+        const text = await r.text();
+        return { provider: p.url, status: r.status, body: text.slice(0, 400) };
+      } else if (p.method === 'formUrl') {
+        const params = new URLSearchParams(); params.set(p.field, raw);
+        const r = await fetch(p.url, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: params.toString(), timeout: 20000 });
+        const text = await r.text();
+        return { provider: p.url, status: r.status, body: text.slice(0, 400) };
+      } else {
+        return { provider: p.url, error: 'unsupported method' };
+      }
+    } catch (e) {
+      return { provider: p.url, error: String(e).slice(0,400) };
+    }
+  }
+
+  async function pushToProviders(raw) {
+    const out = [];
+    for (const p of PROVIDERS) {
+      out.push(await pushToProvider(p, raw));
+    }
+    return out;
+  }
+
+  function dequeue() {
+    const q = readQueue();
+    const item = q.shift();
+    writeQueue(q);
+    return item;
+  }
+  function enqueue(item) {
+    const q = readQueue();
+    const exists = q.some(x => x.raw === item.raw);
+    if (!exists) {
+      q.push({ raw: item.raw, txid: item.txid || null, queuedAt: item.queuedAt || Date.now(), attempts: item.attempts || 0 });
+      writeQueue(q);
+    }
+  }
+
+  async function workerOnce() {
+    const item = dequeue();
+    if (!item) return { processed: false };
+    const res = await pushToProviders(item.raw);
+    const okCount = res.filter(accepted).length;
+    const success = okCount > 0;
+    writeLast({ ts: Date.now(), success, okCount, item: { txid: item.txid||null, bytes: item.raw.length }, details: res });
+    if (!success) {
+      item.attempts = (item.attempts || 0) + 1;
+      if (item.attempts < 24) enqueue(item);
+    }
+    return { processed: true, success, okCount, details: res };
+  }
+
+  setInterval(() => { workerOnce().catch(()=>{}); }, 15000);
+
+  app.post('/api/tx/rebroadcast', (req, res) => {
+    const session = findSession(req);
+    if (!session) return res.status(401).json({ success:false, message:'Not authenticated' });
+    const raw = (req.body && req.body.raw) || '';
+    if (typeof raw !== 'string' || raw.length < 100 || !/^[0-9a-fA-F]+$/.test(raw)) {
+      return res.status(400).json({ success:false, message:'raw tx hex required' });
+    }
+    enqueue({ raw, queuedAt: Date.now() });
+    return res.json({ success:true, message:'queued' });
+  });
+
+  app.post('/api/tx/rebroadcast-by-txid', async (req, res) => {
+    const session = findSession(req);
+    if (!session) return res.status(401).json({ success:false, message:'Not authenticated' });
+    const txid = String((req.body && req.body.txid) || '').trim();
+    if (!/^[0-9a-f]{64}$/i.test(txid)) return res.status(400).json({ success:false, message:'invalid txid' });
+    const bases = [
+      'https://mempool.space/api',
+      'https://blockstream.info/api',
+    ];
+    for (const base of bases) {
+      try {
+        const r = await fetch(`${base}/tx/${txid}/hex`, { timeout: 15000 });
+        if (r.ok) {
+          const raw = (await r.text()).trim();
+          if (/^[0-9a-fA-F]+$/.test(raw) && raw.length >= 100) {
+            enqueue({ raw, txid, queuedAt: Date.now() });
+            return res.json({ success:true, message:'queued', txid, bytes: raw.length });
+          }
+        }
+      } catch {}
+    }
+    return res.status(404).json({ success:false, message:'fetch hex failed', status:404 });
+  });
+
+  app.get('/api/tx/queue', (req, res) => {
+    const q = readQueue();
+    return res.json({ success:true, count:q.length, items:q.slice(0,50).map(x=>({ queuedAt:x.queuedAt, attempts:x.attempts||0 })) });
+  });
+
+  app.post('/api/tx/worker-kick', async (req, res) => {
+    const out = await workerOnce();
+    return res.json({ success:true, out });
+  });
+
+  app.get('/api/tx/last', (req, res) => {
+    return res.json({ success:true, last: readLast() });
+  });
+
+  app.get('/api/tx/status', async (req,res) => {
+    const txid = String(req.query.txid||'').trim();
+    if (!/^[0-9a-f]{64}$/i.test(txid)) return res.status(400).json({ success:false, message:'invalid txid' });
+    const details = [];
+    let confirmed = false, seen = false;
+    for (const base of STATUS_PROVIDERS) {
+      try {
+        const r = await fetch(`${base}/tx/${txid}`, { timeout: 15000 });
+        if (r.ok) {
+          const j = await r.json();
+          const c = !!(j.status && j.status.confirmed);
+          details.push({ provider: base, status: 200, confirmed: c, body: j });
+          confirmed = confirmed || c; seen = true;
+        } else {
+          const t = await r.text();
+          details.push({ provider: base, status: r.status, confirmed: false, body: t.slice(0,200) });
+        }
+      } catch (e) {
+        details.push({ provider: base, error: String(e).slice(0,200) });
+      }
+    }
+    res.json({ success:true, txid, confirmed, seen, details });
+  });
+
+  async function probeProvider(p) {
+    const start = Date.now();
+    const tries = [ { method: 'HEAD' }, { method: 'GET' }, { method: 'OPTIONS' } ];
+    for (const t of tries) {
+      try {
+        const r = await fetch(p.url, { method: t.method, timeout: 8000 });
+        const ms = Date.now() - start;
+        return { name: p.name, url: p.url, ok: r.status < 500, status: r.status, method: t.method, ms };
+      } catch (e) {
+        const ms = Date.now() - start;
+        return { name: p.name, url: p.url, ok: false, error: String(e).slice(0,200), method: t.method, ms };
+      }
+    }
+  }
+
+  async function refreshHealth() {
+    const results = [];
+    for (const p of PROVIDERS) results.push(await probeProvider(p));
+    const summary = {
+      ts: Date.now(),
+      totals: { count: results.length, ok: results.filter(x=>x.ok).length, fail: results.filter(x=>!x.ok).length },
+      results,
+    };
+    writeHealth(summary);
+    return summary;
+  }
+
+  app.get('/api/providers/health', async (req, res) => {
+    const refresh = String(req.query.refresh||'').trim() === '1';
+    if (refresh) return res.json({ success:true, ...(await refreshHealth()) });
+    const cached = readHealth();
+    if (cached) return res.json({ success:true, ...cached });
+    return res.json({ success:true, ...(await refreshHealth()) });
+  });
+
+  app.get('/api/providers/list', (req, res) => {
+    res.json({ success:true, providers: PROVIDERS.map(p=>({ name:p.name, url:p.url, method:p.method })) });
+  });
+};

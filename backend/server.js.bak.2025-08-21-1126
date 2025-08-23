@@ -1,0 +1,29 @@
+
+// --- Health check endpoint ---
+app.get("/api/health", (req, res) => {
+  res.json({ ok: true, ts: Date.now() });
+});
+
+// --- Accelerate TX endpoint ---
+app.post("/api/accelerate", (req, res) => {
+  const { txid } = req.body || {};
+  if (!txid || typeof txid !== "string") {
+    return res.status(400).json({ error: "Missing or invalid TXID" });
+  }
+
+  // Validate TXID: 64 hex chars
+  if (!/^[A-Fa-f0-9]{64}$/.test(txid.trim())) {
+    return res.status(400).json({ error: "TXID must be 64 hex characters" });
+  }
+
+  // Simulated rebroadcast logic (placeholder)
+  console.log(`Accelerating TXID: ${txid}`);
+
+  res.json({
+    success: true,
+    message: "TXID accepted for rebroadcast",
+    txid,
+    relayedTo: ["node1.bitbumper.com", "node2.bitbumper.com"],
+    receivedAt: new Date().toISOString(),
+  });
+});

@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "txid": "3d8af63644ab88746b37a31ed8a233de424393601e1ec9b9d0b7eee33d713b3f",
+      "email": "itsadambetch@icloud.com",
+      "status": "confirmed",
+      "confirmations": 1,
+      "createdAt": "2025-08-14T08:24:09.385Z",
+      "updatedAt": "2025-08-14T08:41:33.499Z",
+      "lastCheckedAt": "2025-08-14T08:41:33.499Z",
+      "notifiedAt": "2025-08-14T08:41:34.291Z"
+    },
+    {
+      "txid": "b6f6991d46c60a2b8193c0828dc1657dd00d96a2c80d5a768c054ae208f4f75b",
+      "email": "itsadambetch@icloud.com",
+      "status": "pending",
+      "confirmations": 0,
+      "createdAt": "2025-08-14T07:43:39.524Z",
+      "updatedAt": "2025-08-14T07:44:34.159Z",
+      "lastCheckedAt": "2025-08-14T08:41:33.499Z",
+      "notifiedAt": null
+    }
+  ]
+}

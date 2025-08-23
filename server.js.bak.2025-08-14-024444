@@ -1,0 +1,105 @@
+const express = require('express');
+const bodyParser = require('body-parser');
+const cors = require('cors');
+const fs = require('fs');
+const nodemailer = require('nodemailer');
+const path = require('path');
+require('dotenv').config({ path: './backend/.env' }); // Load .env from backend
+
+const app = express();
+const PORT = 3000;
+
+app.use(cors());
+app.use(bodyParser.json());
+
+const USERS_FILE = 'users.json';
+
+function readUsers() {
+  if (!fs.existsSync(USERS_FILE)) return [];
+  return JSON.parse(fs.readFileSync(USERS_FILE));
+}
+
+function writeUsers(users) {
+  fs.writeFileSync(USERS_FILE, JSON.stringify(users, null, 2));
+}
+
+const transporter = nodemailer.createTransport({
+  host: process.env.EMAIL_HOST,
+  port: parseInt(process.env.EMAIL_PORT),
+  secure: false,
+  auth: {
+    user: process.env.EMAIL_USER,
+    pass: process.env.EMAIL_PASS
+  }
+});
+
+// Register
+app.post('/register', (req, res) => {
+  const { email, password } = req.body;
+  let users = readUsers();
+  if (users.find(u => u.email === email)) {
+    return res.status(400).json({ message: 'User already exists' });
+  }
+
+  const verificationToken = Math.random().toString(36).substring(2);
+  const newUser = { email, password, verified: false, token: verificationToken };
+  users.push(newUser);
+  writeUsers(users);
+
+  const verifyUrl = `http://91.98.42.229:5173/verify?email=${encodeURIComponent(email)}&token=${verificationToken}`;
+  const mailOptions = {
+    from: process.env.EMAIL_USER,
+    to: email,
+    subject: 'Verify your Bit Bumper account',
+    html: `<p>Click the link below to verify your email:</p><a href="${verifyUrl}">${verifyUrl}</a>`
+  };
+
+  transporter.sendMail(mailOptions, (err, info) => {
+    if (err) {
+      console.error('Email error:', err);
+      return res.status(500).json({ message: 'Failed to send verification email.' });
+    }
+    console.log('Verification email sent:', info.response);
+    res.status(200).json({ message: 'Registration successful. Please check your email to verify your account.' });
+  });
+});
+
+// Verify
+app.get('/verify', (req, res) => {
+  const { email, token } = req.query;
+  let users = readUsers();
+  const user = users.find(u => u.email === email && u.token === token);
+  if (!user) {
+    return res.status(400).send('Invalid verification link');
+  }
+
+  user.verified = true;
+  delete user.token;
+  writeUsers(users);
+  res.send('Email verified successfully! You can now log in.');
+});
+
+// Login
+app.post('/login', (req, res) => {
+  const { email, password } = req.body;
+  let users = readUsers();
+  const user = users.find(u => u.email === email && u.password === password);
+  if (!user) {
+    return res.status(401).json({ message: 'Invalid credentials' });
+  }
+  if (!user.verified) {
+    return res.status(403).json({ message: 'Email not verified' });
+  }
+  res.status(200).json({ message: 'Login successful', email: user.email });
+});
+
+// Submit TXID
+app.post('/submit-tx', (req, res) => {
+  const { txid } = req.body;
+  console.log('Received TXID:', txid);
+  res.status(200).json({ message: 'Transaction submitted successfully' });
+});
+
+app.listen(PORT, () => {
+  console.log(`✅ Bit Bumper backend is live on port ${PORT}`);
+});
