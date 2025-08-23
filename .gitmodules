@@ -1,4 +1,4 @@
 [submodule "frontend"]
 	path = frontend
-	url = file:///root/git/bitbumper-frontend.git
+	url = git@github.com:adamsmithers/bitbumper-frontend.git
 	branch = main
